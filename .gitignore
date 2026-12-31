@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+outputs/
+.cache/
+.env*
+*.key
+*.pfx
+*.pem
+*.log
+tests/model.cjs
+installer/remove-generated.nsh
+.vs/
