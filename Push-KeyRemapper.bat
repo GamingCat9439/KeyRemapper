@@ -53,7 +53,7 @@ async function main() {
     throw Error("Check package.json");
   if (!fs.existsSync(".git")) git("init", "-b", "main");
   const branch = read("symbolic-ref", "--short", "HEAD");
-  if (!branch) throw Error("Switch to a local branch first.");
+  if (branch !== "main") throw Error("Run this from local main to avoid publishing the wrong branch.");
   for (const file of [
     "MERGE_HEAD",
     "CHERRY_PICK_HEAD",
@@ -193,7 +193,7 @@ async function main() {
     if (
       (
         await ui.question(
-          "Commit these files as KeyRemapper v" + version + " and push? [y/N] ",
+          "Commit these files as KeyRemapper v" + version + " and push to main? [y/N] ",
         )
       )
         .trim()
@@ -202,40 +202,53 @@ async function main() {
       throw Error("Cancelled. Changes remain staged for review.");
     git("commit", "-m", "KeyRemapper v" + version);
   } else if (diff !== 0) throw Error("Cannot inspect staged changes.");
-  let target = branch;
-  const ref = "refs/heads/" + branch;
-  const status = run([
-    "ls-remote",
-    "--exit-code",
-    "--heads",
-    "origin",
-    ref,
-  ]).status;
+  const dest = "refs/heads/main";
+  const status = run(["ls-remote", "--exit-code", "--heads", "origin", dest]).status;
   if (status === 0) {
-    git("fetch", "--no-tags", "origin", ref);
-    const base = read("rev-parse", "FETCH_HEAD");
-    if (run(["merge-base", "--is-ancestor", base, "HEAD"], true).status !== 0) {
-      target = "keyremapper-update-" + read("rev-parse", "--short", "HEAD");
-      console.log(
-        "Remote history differs. The existing branch will stay untouched.",
-      );
-      if (
-        (
-          await ui.question(
-            "Push a separate review branch " + target + "? [y/N] ",
-          )
-        )
-          .trim()
-          .toLowerCase() !== "y"
-      )
-        throw Error("Push cancelled. Your commit is saved locally.");
-    }
+    git("fetch", "--no-tags", "origin", dest);
+    const base = read("rev-parse", "--verify", "FETCH_HEAD");
+    if (!base) throw Error("Cannot verify the fetched main commit.");
+    const common = run(["merge-base", "HEAD", base], true);
+    if (common.status === 1) {
+      // ZIP exports have no .git history. Keep both roots and remote-only files.
+      if (read("rev-parse", "--is-shallow-repository") !== "false")
+        throw Error("Fetch full history before merging a shallow checkout.");
+      if (read("status","--porcelain","--untracked-files=no") !== "")
+        throw Error("Save outstanding tracked edits before merging.");
+      const remoteFiles = read("ls-tree", "-r", "--name-only", "-z", base);
+      if (remoteFiles === null) throw Error("Cannot check remote paths.");
+      const overlap = remoteFiles.split("\0").filter(f => paths.includes(f) && fs.existsSync(f));
+      if (overlap.length) {
+        console.log("The ZIP has independent history. Shared project paths:", overlap.join(", "));
+        if (!/^y(es)?$/i.test((await ui.question(
+          "Keep local versions on those paths and preserve other main files and both histories? [y/N] "
+        )).trim())) throw Error("Cancelled before merging. Local commit saved.");
+      }
+      const result = run(["merge", "--allow-unrelated-histories", "--no-ff",
+        "--no-commit", "--no-overwrite-ignore", base]);
+      if (result.status !== 0 && !read("rev-parse","--verify","MERGE_HEAD"))
+        throw Error("Merge could not start. No push attempted.");
+      try {
+        const conflicts = read("diff","--name-only","--diff-filter=U","-z");
+        if (conflicts === null || (result.status !== 0 && !conflicts) ||
+            conflicts.split("\0").some(f => f && !overlap.includes(f)))
+          throw Error("Unexpected merge conflict. No push attempted.");
+        if (overlap.length)
+          git("restore", "--source=HEAD", "--staged", "--worktree", "--", ...overlap);
+        git("commit", "-m", "Merge existing main with KeyRemapper v" + version);
+      } catch (e) {
+        if (read("rev-parse","--verify","MERGE_HEAD")) git("merge","--abort");
+        throw e;
+      }
+    } else if (common.status === 0) {
+      if (run(["merge","--no-edit","--no-overwrite-ignore",base]).status !== 0) {
+        if (read("rev-parse","--verify","MERGE_HEAD")) git("merge","--abort");
+        throw Error("Conflicting edits on main. No push attempted.");
+      }
+    } else throw Error("Cannot determine shared history.");
   } else if (status !== 2)
-    throw Error(
-      "Cannot access origin. Check repository URL, GitHub sign-in and permissions.",
-    );
-  const dest = "refs/heads/" + target;
-  git("push", ...(target === branch ? ["-u"] : []), "origin", "HEAD:" + dest);
+    throw Error("Cannot access origin. Check GitHub sign-in and permissions.");
+  git("push", "-u", "origin", "HEAD:" + dest);
   const tip = read("ls-remote", "--heads", "origin", dest);
   if (tip?.split("\t")[0] !== read("rev-parse", "HEAD"))
     throw Error(
@@ -243,7 +256,7 @@ async function main() {
     );
   console.log(
     "Verified on origin/" +
-      target +
+      "main" +
       " at " +
       read("rev-parse", "--short", "HEAD"),
   );
