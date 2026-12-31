@@ -1,0 +1,31 @@
+appId: eu.keyremapper.desktop
+productName: KeyRemapper
+directories:
+  output: outputs
+files:
+  - dist/**/*
+extraResources:
+  - from: dist/ThirdPartyNotices.txt
+    to: ThirdPartyNotices.txt
+  - from: build/bin
+    to: native
+    filter:
+      - KeyRemapperEngine.exe
+      - KeyRemapperTester.exe
+asar: true
+npmRebuild: false
+win:
+  icon: assets/icon.ico
+  target:
+    - nsis
+    - zip
+  requestedExecutionLevel: asInvoker
+  artifactName: KeyRemapper-Portable-x64.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  artifactName: KeyRemapper-Setup-x64.exe
+  installerIcon: assets/icon.ico
+  uninstallerIcon: assets/icon.ico
